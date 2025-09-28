@@ -15,7 +15,6 @@ import { MidiDispatcher } from '../utils/MidiDispatcher';
 
 /** The grid of prompt inputs. */
 @customElement('prompt-dj-midi')
-// FIX: The class should extend LitElement to be a valid custom element.
 export class PromptDjMidi extends LitElement {
   static override styles = css`
     :host {
@@ -74,6 +73,10 @@ export class PromptDjMidi extends LitElement {
       gap: 5px;
       align-items: center;
     }
+    .recording-status {
+      color: #fff;
+      font-family: monospace;
+    }
     label {
       color: #fff;
       font-weight: 500;
@@ -108,11 +111,95 @@ export class PromptDjMidi extends LitElement {
     #buttons select {
       padding: 3px;
     }
+
+    /* Preset Modal Styles */
+    .preset-modal-overlay {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        background: rgba(0,0,0,0.8);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        z-index: 1000;
+        backdrop-filter: blur(5px);
+    }
+    .preset-modal-content {
+        background: #282828;
+        padding: 2em;
+        border-radius: 8px;
+        color: #fff;
+        width: min(500px, 90vw);
+        display: flex;
+        flex-direction: column;
+        gap: 1em;
+        border: 1px solid #444;
+    }
+    .preset-modal-content h2 {
+      margin: 0 0 1em;
+      text-align: center;
+    }
+    .preset-modal-content ul {
+      list-style: none;
+      padding: 0;
+      margin: 0;
+      max-height: 40vh;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 0.5em;
+    }
+    .preset-modal-content li {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 0.5em;
+      background: #333;
+      border-radius: 4px;
+    }
+    .preset-modal-content li span {
+      cursor: pointer;
+      flex-grow: 1;
+    }
+    .preset-modal-content li span:hover {
+      text-decoration: underline;
+    }
+    .preset-modal-content .delete-preset-btn {
+        background: #800;
+        border: 1px solid #a00;
+        padding: 2px 8px;
+        font-size: 0.8em;
+    }
+    .preset-modal-content .save-form {
+        display: flex;
+        gap: 0.5em;
+        margin-top: 1em;
+    }
+    .preset-modal-content input[type="text"] {
+        flex-grow: 1;
+        background: #111;
+        border: 1px solid #555;
+        color: #fff;
+        padding: 0.5em;
+        border-radius: 4px;
+        outline: none;
+    }
+    .preset-modal-content .modal-actions {
+      display: flex;
+      justify-content: flex-end;
+      margin-top: 1em;
+    }
   `;
 
   private prompts: Map<string, Prompt>;
   private midiDispatcher: MidiDispatcher;
   private readonly moods = ['None', 'Uplifting', 'Melancholic', 'Energetic', 'Ambient', 'Funky'];
+  private recordingInterval: number | null = null;
+  private db: IDBDatabase | null = null;
+  private readonly DB_NAME = 'PromptDjPresetsDB';
+  private readonly STORE_NAME = 'presets';
 
   @property({ type: Boolean }) private showMidi = false;
   @property({ type: String }) public playbackState: PlaybackState = 'stopped';
@@ -122,7 +209,8 @@ export class PromptDjMidi extends LitElement {
   @state() private midiInputIds: string[] = [];
   @state() private activeMidiInputId: string | null = null;
   @state() private presetNames: string[] = [];
-  @state() private selectedPreset = '';
+  @state() private recordingDuration = 0;
+  @state() private showPresetModal = false;
 
   @property({ type: Object })
   private filteredPrompts = new Set<string>();
@@ -137,7 +225,30 @@ export class PromptDjMidi extends LitElement {
 
   override connectedCallback() {
     super.connectedCallback();
-    this.loadPresets();
+    this.initDB();
+  }
+
+  override updated(changedProperties: Map<string, unknown>) {
+    if (changedProperties.has('isRecording')) {
+      if (this.isRecording) {
+        this.recordingDuration = 0;
+        if (this.recordingInterval) clearInterval(this.recordingInterval);
+        this.recordingInterval = window.setInterval(() => {
+          this.recordingDuration++;
+        }, 1000);
+      } else {
+        if (this.recordingInterval) {
+          clearInterval(this.recordingInterval);
+          this.recordingInterval = null;
+        }
+      }
+    }
+  }
+
+  private formatDuration(seconds: number) {
+    const min = Math.floor(seconds / 60).toString().padStart(2, '0');
+    const sec = (seconds % 60).toString().padStart(2, '0');
+    return `${min}:${sec}`;
   }
 
   private handlePromptChanged(e: CustomEvent<Prompt>) {
@@ -238,70 +349,129 @@ export class PromptDjMidi extends LitElement {
     this.dispatchEvent(new CustomEvent('stop-recording'));
   }
 
-  private getPresets(): Record<string, Prompt[]> {
-    try {
-      const presets = localStorage.getItem('prompt-dj-presets');
-      return presets ? JSON.parse(presets) : {};
-    } catch (e) {
-      console.error('Could not access presets from localStorage', e);
-      return {};
-    }
+  // --- New Preset Management using IndexedDB ---
+
+  private async initDB() {
+    const request = indexedDB.open(this.DB_NAME, 1);
+    request.onerror = () => {
+        this.dispatchEvent(new CustomEvent('error', { detail: 'Error opening preset database.'}));
+    };
+    request.onsuccess = () => {
+        this.db = request.result;
+        this.listPresets();
+    };
+    request.onupgradeneeded = (event) => {
+        const db = (event.target as IDBOpenDBRequest).result;
+        db.createObjectStore(this.STORE_NAME, { keyPath: 'name' });
+    };
   }
 
-  private loadPresets() {
-    const presets = this.getPresets();
-    this.presetNames = Object.keys(presets);
+  private async listPresets() {
+      if (!this.db) return;
+      const transaction = this.db.transaction(this.STORE_NAME, 'readonly');
+      const store = transaction.objectStore(this.STORE_NAME);
+      const request = store.getAllKeys();
+      request.onerror = () => {
+          this.dispatchEvent(new CustomEvent('error', { detail: 'Could not load preset list.'}));
+      };
+      request.onsuccess = () => {
+          this.presetNames = request.result.map(key => String(key)).sort();
+      };
   }
 
-  private savePreset() {
-    const name = prompt('Enter a name for the preset:');
-    if (!name) return;
-    const presets = this.getPresets();
-    presets[name] = Array.from(this.prompts.values());
-    try {
-      localStorage.setItem('prompt-dj-presets', JSON.stringify(presets));
-      this.loadPresets();
-      this.selectedPreset = name;
-      this.dispatchEvent(new CustomEvent('success', { detail: `Preset "${name}" saved.` }));
-    } catch (e) {
-      console.error('Could not save presets to localStorage', e);
-      this.dispatchEvent(new CustomEvent('error', { detail: 'Could not save preset.' }));
-    }
+  private savePreset(name: string) {
+      if (!this.db) return;
+      if (!name || !name.trim()) {
+          this.dispatchEvent(new CustomEvent('error', { detail: 'Preset name cannot be empty.'}));
+          return;
+      }
+      const transaction = this.db.transaction(this.STORE_NAME, 'readwrite');
+      const store = transaction.objectStore(this.STORE_NAME);
+      const presetData = {
+          name: name.trim(),
+          prompts: Array.from(this.prompts.values()),
+      };
+      const request = store.put(presetData);
+      request.onsuccess = () => {
+          this.dispatchEvent(new CustomEvent('success', { detail: `Preset "${name}" saved.` }));
+          this.listPresets();
+      };
+      request.onerror = () => {
+          this.dispatchEvent(new CustomEvent('error', { detail: `Failed to save preset "${name}".` }));
+      };
   }
 
-  private handlePresetChange(e: Event) {
-    const name = (e.target as HTMLSelectElement).value;
-    this.selectedPreset = name;
-    if (!name) return;
+  private loadPreset(name: string) {
+      if (!this.db) return;
+      const transaction = this.db.transaction(this.STORE_NAME, 'readonly');
+      const store = transaction.objectStore(this.STORE_NAME);
+      const request = store.get(name);
+      request.onsuccess = () => {
+          const preset = request.result;
+          if (preset && preset.prompts) {
+              const newPrompts = new Map<string, Prompt>();
+              for (const prompt of preset.prompts) {
+                  newPrompts.set(prompt.promptId, prompt);
+              }
+              this.prompts = newPrompts;
+              this.dispatchEvent(new CustomEvent('prompts-changed', { detail: this.prompts }));
+              this.requestUpdate();
+              this.dispatchEvent(new CustomEvent('success', { detail: `Preset "${name}" loaded.`}));
+          }
+      };
+      request.onerror = () => {
+          this.dispatchEvent(new CustomEvent('error', { detail: `Failed to load preset "${name}".` }));
+      }
+  }
 
-    const presets = this.getPresets();
-    const presetPrompts = presets[name];
-    if (presetPrompts) {
-        const newPrompts = new Map<string, Prompt>();
-        for (const prompt of presetPrompts) {
-            newPrompts.set(prompt.promptId, prompt);
+  private deletePreset(name: string) {
+      if (!this.db) return;
+      if (!confirm(`Are you sure you want to delete preset "${name}"?`)) return;
+      const transaction = this.db.transaction(this.STORE_NAME, 'readwrite');
+      const store = transaction.objectStore(this.STORE_NAME);
+      const request = store.delete(name);
+      request.onsuccess = () => {
+          this.dispatchEvent(new CustomEvent('success', { detail: `Preset "${name}" deleted.` }));
+          this.listPresets();
+      };
+      request.onerror = () => {
+          this.dispatchEvent(new CustomEvent('error', { detail: `Failed to delete preset "${name}".` }));
+      };
+  }
+
+  private renderPresetModal() {
+    const handleSave = (e: Event) => {
+        e.preventDefault();
+        const input = this.shadowRoot?.querySelector('#preset-name-input') as HTMLInputElement;
+        if (input && input.value) {
+            this.savePreset(input.value);
+            input.value = '';
         }
-        this.prompts = newPrompts;
+    };
 
-        this.dispatchEvent(
-            new CustomEvent('prompts-changed', { detail: this.prompts }),
-        );
-        this.requestUpdate();
-    }
+    return html`
+        <div class="preset-modal-overlay" @click=${(e: Event) => { if (e.target === e.currentTarget) this.showPresetModal = false; }}>
+            <div class="preset-modal-content">
+                <h2>Presets</h2>
+                <ul>
+                    ${this.presetNames.length > 0 ? this.presetNames.map(name => html`
+                        <li>
+                            <span @click=${() => { this.loadPreset(name); this.showPresetModal = false; }}>${name}</span>
+                            <button class="delete-preset-btn" @click=${() => this.deletePreset(name)}>✕</button>
+                        </li>
+                    `) : html`<p>No presets saved yet.</p>`}
+                </ul>
+                <form class="save-form" @submit=${handleSave}>
+                    <input id="preset-name-input" type="text" placeholder="New preset name" required />
+                    <button type="submit">Save Current</button>
+                </form>
+                <div class="modal-actions">
+                  <button @click=${() => this.showPresetModal = false}>Close</button>
+                </div>
+            </div>
+        </div>
+    `;
   }
-
-  private deletePreset() {
-    const name = this.selectedPreset;
-    if (!name || !confirm(`Are you sure you want to delete preset "${name}"?`)) return;
-
-    const presets = this.getPresets();
-    delete presets[name];
-    localStorage.setItem('prompt-dj-presets', JSON.stringify(presets));
-    this.loadPresets();
-    this.selectedPreset = '';
-    this.dispatchEvent(new CustomEvent('success', { detail: `Preset "${name}" deleted.` }));
-  }
-
 
   override render() {
     const bg = styleMap({
@@ -342,18 +512,18 @@ export class PromptDjMidi extends LitElement {
           <button @click=${this.stopRecording} ?hidden=${!this.isRecording}>
             Stop Recording
           </button>
+          <span class="recording-status" ?hidden=${!this.isRecording}>
+            ${this.formatDuration(this.recordingDuration)}
+          </span>
         </div>
         <div class="control-group">
-            <button @click=${this.savePreset}>Save</button>
-            <select @change=${this.handlePresetChange} .value=${this.selectedPreset}>
-                <option value="">Load Preset</option>
-                ${this.presetNames.map(name => html`<option value=${name}>${name}</option>`)}
-            </select>
-            <button @click=${this.deletePreset} ?disabled=${!this.selectedPreset}>Delete</button>
+            <button @click=${() => this.showPresetModal = true}>Presets</button>
         </div>
       </div>
       <div id="grid">${this.renderPrompts()}</div>
-      <play-pause-button .playbackState=${this.playbackState} @click=${this.playPause}></play-pause-button>`;
+      <play-pause-button .playbackState=${this.playbackState} @click=${this.playPause}></play-pause-button>
+      ${this.showPresetModal ? this.renderPresetModal() : ''}
+      `;
   }
 
   private renderPrompts() {

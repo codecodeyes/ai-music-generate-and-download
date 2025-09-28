@@ -6,7 +6,6 @@ import type { PlaybackState, Prompt } from '../types';
 import type { AudioChunk, GoogleGenAI, LiveMusicFilteredPrompt, LiveMusicServerMessage, LiveMusicSession } from '@google/genai';
 import { decode, decodeAudioData } from './audio';
 import { throttle } from './throttle';
-import { Mp3Encoder } from 'https://esm.sh/lamejs';
 
 export class LiveMusicHelper extends EventTarget {
 
@@ -221,54 +220,25 @@ export class LiveMusicHelper extends EventTarget {
             const recordedBlob = new Blob(this.recordedChunks, { type: this.recordedChunks[0]?.type });
             const arrayBuffer = await recordedBlob.arrayBuffer();
             const audioBuffer = await this.audioContext.decodeAudioData(arrayBuffer);
+            const wavBlob = this.encodeWav(audioBuffer);
+            const url = URL.createObjectURL(wavBlob);
+            const filename = `prompt-dj-mix-${new Date().toISOString()}.wav`;
 
-            const numChannels = audioBuffer.numberOfChannels;
-            const sampleRate = audioBuffer.sampleRate;
-            const pcmLeft = audioBuffer.getChannelData(0);
-
-            let interleaved: Int16Array;
-            if (numChannels === 2) {
-                const pcmRight = audioBuffer.getChannelData(1);
-                interleaved = new Int16Array(pcmLeft.length + pcmRight.length);
-                for (let i = 0; i < pcmLeft.length; i++) {
-                    interleaved[i * 2] = pcmLeft[i] * 32767;
-                    interleaved[i * 2 + 1] = pcmRight[i] * 32767;
-                }
-            } else { // mono
-                interleaved = new Int16Array(pcmLeft.length);
-                for (let i = 0; i < pcmLeft.length; i++) {
-                    interleaved[i] = pcmLeft[i] * 32767;
-                }
-            }
-
-            const encoder = new Mp3Encoder(numChannels, sampleRate, 128); // 128kbps
-            const mp3Data = [];
-            const sampleBlockSize = 1152;
-            for (let i = 0; i < interleaved.length; i += sampleBlockSize * numChannels) {
-                const sampleChunk = interleaved.subarray(i, i + sampleBlockSize * numChannels);
-                const mp3buf = encoder.encodeBuffer(sampleChunk);
-                if (mp3buf.length > 0) {
-                    mp3Data.push(mp3buf);
-                }
-            }
-            const mp3buf = encoder.flush();
-            if (mp3buf.length > 0) {
-                mp3Data.push(mp3buf);
-            }
-
-            const blob = new Blob(mp3Data, { type: 'audio/mpeg' });
-            const url = URL.createObjectURL(blob);
+            // Create a temporary link to trigger the download
             const a = document.createElement('a');
             a.style.display = 'none';
             a.href = url;
-            a.download = `prompt-dj-mix-${new Date().toISOString()}.mp3`;
+            a.download = filename;
             document.body.appendChild(a);
             a.click();
-            window.URL.revokeObjectURL(url);
-            a.remove();
-            this.dispatchEvent(new CustomEvent('success', { detail: 'MP3 download finished.' }));
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url); // Clean up
+
+            this.dispatchEvent(new CustomEvent('success', {
+                detail: `Recording downloaded as ${filename}.`
+            }));
         } catch (e: any) {
-            this.dispatchEvent(new CustomEvent('error', { detail: `Failed to encode MP3: ${e.message}` }));
+            this.dispatchEvent(new CustomEvent('error', { detail: `Failed to encode WAV: ${e.message}` }));
         } finally {
             this.isRecording = false;
             this.dispatchEvent(new CustomEvent('recording-state-changed', { detail: false }));
@@ -285,8 +255,64 @@ export class LiveMusicHelper extends EventTarget {
   public stopRecording() {
       if (this.mediaRecorder?.state === 'recording') {
           this.mediaRecorder.stop();
-          this.dispatchEvent(new CustomEvent('success', { detail: 'Recording stopped. Encoding MP3...' }));
+          this.dispatchEvent(new CustomEvent('success', { detail: 'Recording stopped. Encoding WAV...' }));
       }
   }
 
+  private writeString(view: DataView, offset: number, str: string) {
+    for (let i = 0; i < str.length; i++) {
+        view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  }
+
+  private encodeWav(audioBuffer: AudioBuffer): Blob {
+    const numChannels = audioBuffer.numberOfChannels;
+    const sampleRate = audioBuffer.sampleRate;
+    const format = 1; // PCM
+    const bitDepth = 16;
+    const blockAlign = numChannels * (bitDepth / 8);
+    const byteRate = sampleRate * blockAlign;
+
+    // Interleave channels
+    const channels = [];
+    for (let i = 0; i < numChannels; i++) {
+        channels.push(audioBuffer.getChannelData(i));
+    }
+    const pcm = new Int16Array(audioBuffer.length * numChannels);
+    let offset = 0;
+    for (let i = 0; i < audioBuffer.length; i++) {
+        for (let ch = 0; ch < numChannels; ch++) {
+            let sample = channels[ch][i];
+            sample = Math.max(-1, Math.min(1, sample)); // clamp
+            pcm[offset++] = sample < 0 ? sample * 0x8000 : sample * 0x7FFF;
+        }
+    }
+
+    const buffer = new ArrayBuffer(44 + pcm.byteLength);
+    const view = new DataView(buffer);
+
+    // RIFF header
+    this.writeString(view, 0, 'RIFF');
+    view.setUint32(4, 36 + pcm.byteLength, true);
+    this.writeString(view, 8, 'WAVE');
+    
+    // fmt chunk
+    this.writeString(view, 12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, format, true);
+    view.setUint16(22, numChannels, true);
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, byteRate, true);
+    view.setUint16(32, blockAlign, true);
+    view.setUint16(34, bitDepth, true);
+    
+    // data chunk
+    this.writeString(view, 36, 'data');
+    view.setUint32(40, pcm.byteLength, true);
+
+    // PCM data
+    new Int16Array(buffer, 44).set(pcm);
+
+    return new Blob([view], { type: 'audio/wav' });
+  }
 }

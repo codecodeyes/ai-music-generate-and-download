@@ -14,7 +14,6 @@ import type { Prompt, ControlChange } from '../types';
 
 /** A single prompt input associated with a MIDI CC. */
 @customElement('prompt-controller')
-// FIX: The class should extend LitElement to be a valid custom element.
 export class PromptController extends LitElement {
   static override styles = css`
     .prompt {

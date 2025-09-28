@@ -15,7 +15,6 @@ const HALO_LEVEL_MODIFIER = 1;
 
 /** A knob for adjusting and visualizing prompt weight. */
 @customElement('weight-knob')
-// FIX: The class should extend LitElement to be a valid custom element.
 export class WeightKnob extends LitElement {
   static override styles = css`
     :host {

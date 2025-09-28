@@ -67,20 +67,24 @@ function main() {
   liveMusicHelper.addEventListener('filtered-prompt', ((e: Event) => {
     const customEvent = e as CustomEvent<LiveMusicFilteredPrompt>;
     const filteredPrompt = customEvent.detail;
-    toastMessage.show(filteredPrompt.filteredReason!)
+    toastMessage.show({ message: filteredPrompt.filteredReason! })
     pdjMidi.addFilteredPrompt(filteredPrompt.text!);
   }));
 
   const errorToast = ((e: Event) => {
     const customEvent = e as CustomEvent<string>;
     const error = customEvent.detail;
-    toastMessage.show(error);
+    toastMessage.show({ message: error });
   });
 
   const successToast = ((e: Event) => {
-    const customEvent = e as CustomEvent<string>;
-    const message = customEvent.detail;
-    toastMessage.show(message);
+    const customEvent = e as CustomEvent<string | {message: string, downloadUrl?: string, downloadFilename?: string}>;
+    const detail = customEvent.detail;
+    if (typeof detail === 'string') {
+        toastMessage.show({ message: detail });
+    } else {
+        toastMessage.show(detail);
+    }
   });
 
   liveMusicHelper.addEventListener('error', errorToast);

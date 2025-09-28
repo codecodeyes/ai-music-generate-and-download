@@ -7,7 +7,6 @@ import { customElement, property } from 'lit/decorators.js';
 import { classMap } from 'lit/directives/class-map.js';
 
 @customElement('toast-message')
-// FIX: The class should extend LitElement to be a valid custom element.
 export class ToastMessage extends LitElement {
   static override styles = css`
     .toast {
@@ -29,52 +28,79 @@ export class ToastMessage extends LitElement {
       border: 2px solid #fff;
       box-shadow: 0 0 10px 0 rgba(0, 0, 0, 0.5);
       text-wrap: pretty;
+      z-index: 2000;
     }
-    button {
+    .close-btn {
       border-radius: 100px;
       aspect-ratio: 1;
       border: none;
       color: #000;
       cursor: pointer;
+      background: #ccc;
+      padding: 0;
+      width: 24px;
+      height: 24px;
+      line-height: 24px;
+    }
+    .download-btn {
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+      color: #000;
+      background: #fff;
+      -webkit-font-smoothing: antialiased;
+      border: 1.5px solid #fff;
+      border-radius: 4px;
+      user-select: none;
+      padding: 3px 6px;
+      text-decoration: none;
     }
     .toast:not(.showing) {
       transition-duration: 1s;
       transform: translate(-50%, -200%);
     }
-    a {
-      color: #acacac;
-      text-decoration: underline;
-    }
   `;
 
   @property({ type: String }) message = '';
+  @property({ type: String }) downloadUrl = '';
+  @property({ type: String }) downloadFilename = '';
   @property({ type: Boolean }) showing = false;
-
-  private renderMessageWithLinks() {
-    const urlRegex = /(https?:\/\/[^\s]+)/g;
-    const parts = this.message.split( urlRegex );
-    return parts.map( ( part, i ) => {
-      if ( i % 2 === 0 ) return part;
-      return html`<a href=${part} target="_blank" rel="noopener">${part}</a>`;
-    } );
-  }
 
   override render() {
     return html`<div class=${classMap({ showing: this.showing, toast: true })}>
-      <div class="message">${this.renderMessageWithLinks()}</div>
-      <button @click=${this.hide}>✕</button>
+      <div class="message">${this.message}</div>
+      ${this.downloadUrl
+        ? html`<a
+            class="download-btn"
+            href=${this.downloadUrl}
+            download=${this.downloadFilename}
+            @click=${() => setTimeout(() => this.hide(), 500)}
+            >Download</a
+          >`
+        : ''}
+      <button class="close-btn" @click=${this.hide}>✕</button>
     </div>`;
   }
 
-  show(message: string) {
-    this.showing = true;
+  show({ message, downloadUrl = '', downloadFilename = '' }: {
+    message: string;
+    downloadUrl?: string;
+    downloadFilename?: string;
+  }) {
     this.message = message;
+    this.downloadUrl = downloadUrl;
+    this.downloadFilename = downloadFilename;
+    this.showing = true;
+
+    // Auto-hide non-downloadable toasts
+    if (!this.downloadUrl) {
+        setTimeout(() => this.hide(), 5000);
+    }
   }
 
   hide() {
     this.showing = false;
   }
-
 }
 
 declare global {
