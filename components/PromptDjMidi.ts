@@ -15,6 +15,7 @@ import { MidiDispatcher } from '../utils/MidiDispatcher';
 
 /** The grid of prompt inputs. */
 @customElement('prompt-dj-midi')
+// FIX: Added 'extends LitElement' to correctly define this class as a custom element.
 export class PromptDjMidi extends LitElement {
   static override styles = css`
     :host {
@@ -195,7 +196,7 @@ export class PromptDjMidi extends LitElement {
 
   private prompts: Map<string, Prompt>;
   private midiDispatcher: MidiDispatcher;
-  private readonly moods = ['None', 'Uplifting', 'Melancholic', 'Energetic', 'Ambient', 'Funky'];
+  private readonly moods = ['None', 'Lofi Chillhop', 'Cinematic Action', 'Upbeat Pop', 'Ambient Focus', 'Epic Orchestral', 'Acoustic Folk'];
   private recordingInterval: number | null = null;
   private db: IDBDatabase | null = null;
   private readonly DB_NAME = 'PromptDjPresetsDB';

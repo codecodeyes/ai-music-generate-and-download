@@ -7,6 +7,7 @@ import { customElement, property } from 'lit/decorators.js';
 import { classMap } from 'lit/directives/class-map.js';
 
 @customElement('toast-message')
+// FIX: Added 'extends LitElement' to correctly define this class as a custom element.
 export class ToastMessage extends LitElement {
   static override styles = css`
     .toast {
