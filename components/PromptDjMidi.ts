@@ -334,7 +334,8 @@ export class PromptDjMidi extends LitElement {
   }
 
   public addFilteredPrompt(prompt: string) {
-    this.filteredPrompts = new Set([...this.filteredPrompts, prompt]);
+    this.filteredPrompts.add(prompt);
+    this.requestUpdate('filteredPrompts');
   }
 
   private handleMoodChange(e: Event) {
