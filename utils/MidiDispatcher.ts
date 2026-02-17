@@ -19,9 +19,12 @@ export class MidiDispatcher extends EventTarget {
       throw new Error('Your browser does not support the Web MIDI API. For a list of compatible browsers, see https://caniuse.com/midi');
     }
 
-    this.access = await navigator
-      .requestMIDIAccess({ sysex: false })
-      .catch((error) => error);
+    try {
+      this.access = await navigator.requestMIDIAccess({ sysex: false });
+    } catch (error) {
+      this.access = null;
+      throw error;
+    }
 
     if (this.access === null) {
       throw new Error('Unable to acquire MIDI access.');
