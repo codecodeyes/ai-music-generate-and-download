@@ -18,7 +18,8 @@ export class PlayPauseButton extends LitElement {
       display: flex;
       align-items: center;
       justify-content: center;
-      pointer-events: none;
+      pointer-events: all;
+      cursor: pointer;
     }
     :host(:hover) svg {
       transform: scale(1.2);
@@ -27,15 +28,6 @@ export class PlayPauseButton extends LitElement {
       width: 100%;
       height: 100%;
       transition: transform 0.5s cubic-bezier(0.25, 1.56, 0.32, 0.99);
-    }
-    .hitbox {
-      pointer-events: all;
-      position: absolute;
-      width: 65%;
-      aspect-ratio: 1;
-      top: 9%;
-      border-radius: 50%;
-      cursor: pointer;
     }
     .loader {
       stroke: #ffffff;
@@ -179,7 +171,7 @@ export class PlayPauseButton extends LitElement {
   }
 
   override render() {
-    return html`${this.renderSvg()}<div class="hitbox"></div>`;
+    return html`${this.renderSvg()}`;
   }
 }
 
