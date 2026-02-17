@@ -58,7 +58,7 @@ export class LiveMusicHelper extends EventTarget {
             this.connectionError = false;
           }
           if (e.filteredPrompt) {
-            this.filteredPrompts = new Set([...this.filteredPrompts, e.filteredPrompt.text!])
+            this.filteredPrompts.add(e.filteredPrompt.text!);
             this.dispatchEvent(new CustomEvent<LiveMusicFilteredPrompt>('filtered-prompt', { detail: e.filteredPrompt }));
           }
           if (e.serverContent?.audioChunks) {
