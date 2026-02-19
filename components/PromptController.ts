@@ -111,21 +111,28 @@ export class PromptController extends LitElement {
 
   private lastValidText!: string;
 
+  private handleCcMessage = (e: Event) => {
+    const customEvent = e as CustomEvent<ControlChange>;
+    const { channel, cc, value } = customEvent.detail;
+    if (this.learnMode) {
+      this.cc = cc;
+      this.channel = channel;
+      this.learnMode = false;
+      this.dispatchPromptChange();
+    } else if (cc === this.cc) {
+      this.weight = (value / 127) * 2;
+      this.dispatchPromptChange();
+    }
+  };
+
   override connectedCallback() {
     super.connectedCallback();
-    this.midiDispatcher?.addEventListener('cc-message', (e: Event) => {
-      const customEvent = e as CustomEvent<ControlChange>;
-      const { channel, cc, value } = customEvent.detail;
-      if (this.learnMode) {
-        this.cc = cc;
-        this.channel = channel;
-        this.learnMode = false;
-        this.dispatchPromptChange();
-      } else if (cc === this.cc) {
-        this.weight = (value / 127) * 2;
-        this.dispatchPromptChange();
-      }
-    });
+    this.midiDispatcher?.addEventListener('cc-message', this.handleCcMessage);
+  }
+
+  override disconnectedCallback() {
+    super.disconnectedCallback();
+    this.midiDispatcher?.removeEventListener('cc-message', this.handleCcMessage);
   }
 
   override firstUpdated() {
@@ -139,6 +146,13 @@ export class PromptController extends LitElement {
   }
 
   override update(changedProperties: Map<string, unknown>) {
+    if (changedProperties.has('midiDispatcher')) {
+      const oldDispatcher = changedProperties.get('midiDispatcher') as MidiDispatcher | null;
+      oldDispatcher?.removeEventListener('cc-message', this.handleCcMessage);
+      if (this.isConnected) {
+        this.midiDispatcher?.addEventListener('cc-message', this.handleCcMessage);
+      }
+    }
     if (changedProperties.has('showCC') && !this.showCC) {
       this.learnMode = false;
     }
